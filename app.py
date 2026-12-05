@@ -29,11 +29,76 @@ PASTA_PRACAS = os.path.join(engine.PASTA_DADOS, "pracas")
 st.markdown(
     """
     <style>
+        /* Trava o tema claro independente da configuração do computador */
+        :root, html, body, .stApp {
+            color-scheme: light !important;
+            background-color: #F7F8FA !important;
+            color: #1E2238 !important;
+        }
+        /* Oculta o menu de configurações/tema do Streamlit no canto superior direito */
+        #MainMenu {
+            visibility: hidden !important;
+            display: none !important;
+        }
+        [data-testid="stMainMenu"] {
+            visibility: hidden !important;
+            display: none !important;
+        }
+
         /* Layout geral limpo e respirável */
         .block-container {
             padding-top: 1.5rem;
             padding-bottom: 2.5rem;
             max-width: 1440px;
+        }
+
+        /* Tabela limpa sem caixa pequena de scroll interno e com números centralizados */
+        .inovar-table-wrap {
+            width: 100%;
+            overflow-x: auto;
+            background-color: #FFFFFF;
+            border: 1px solid #E4E7EE;
+            border-radius: 10px;
+            box-shadow: 0 1px 2px rgba(30, 34, 56, 0.03);
+        }
+        .inovar-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.88rem;
+            color: #1E2238;
+        }
+        .inovar-table thead th {
+            background-color: #F1F4F9;
+            color: #262B5C;
+            font-weight: 700;
+            padding: 10px 12px;
+            border-bottom: 2px solid #D4DDEC;
+            white-space: nowrap;
+        }
+        .inovar-table tbody td {
+            padding: 8px 12px;
+            border-bottom: 1px solid #EDF0F5;
+            vertical-align: middle;
+        }
+        .inovar-table tbody tr:hover {
+            background-color: #F8FAFD;
+        }
+        .inovar-table .col-left {
+            text-align: left;
+        }
+        .inovar-table .col-center {
+            text-align: center;
+            font-variant-numeric: tabular-nums;
+        }
+        .inovar-table .cell-neg {
+            background-color: #FDF2F2 !important;
+            color: #9F1D22 !important;
+            font-weight: 700;
+        }
+        .inovar-table .cell-lim {
+            background-color: #FEF3C7 !important;
+            color: #92400E !important;
+            font-weight: 700;
         }
 
         /* Cabeçalho clean com assinatura visual da Inovar Telecom */
@@ -492,6 +557,60 @@ def _rodar_ajuste_cached(
     )
 
 
+def _render_tabela_saldo_real_html(df_view: pd.DataFrame, lims: dict) -> str:
+    """Renderiza a tabela de Saldo Real em HTML limpo, com números centralizados e sem caixa de scroll."""
+    import html as _html
+
+    linhas = []
+    for _, row in df_view.iterrows():
+        tec = _html.escape(str(row["TÉCNICO"]))
+        cod = _html.escape(str(row["CÓD. MATERIAL"]))
+        desc = _html.escape(str(row["DESCRIÇÃO"]))
+        sv = f"{float(row['SALDO VOLANTE']):.0f}"
+        pend = f"{float(row['PENDENTE']):.0f}"
+        sr_val = float(row["SALDO REAL"])
+        sr = f"{sr_val:.0f}"
+        alerta = _html.escape(str(row["ALERTA"]))
+
+        cls_sr = "col-center"
+        if sr_val < 0:
+            cls_sr = "col-center cell-neg"
+        elif str(row["CÓD. MATERIAL"]) in lims and sr_val >= lims[str(row["CÓD. MATERIAL"])]:
+            cls_sr = "col-center cell-lim"
+
+        linhas.append(
+            f"<tr>"
+            f"<td class='col-left'>{tec}</td>"
+            f"<td class='col-center'>{cod}</td>"
+            f"<td class='col-left'>{desc}</td>"
+            f"<td class='col-center'>{sv}</td>"
+            f"<td class='col-center'>{pend}</td>"
+            f"<td class='{cls_sr}'>{sr}</td>"
+            f"<td class='col-center'>{alerta}</td>"
+            f"</tr>"
+        )
+
+    corpo = "".join(linhas) if linhas else (
+        "<tr><td colspan='7' class='col-center' style='padding:20px; color:#5B627A;'>"
+        "Nenhum registro encontrado para os filtros selecionados.</td></tr>"
+    )
+    return (
+        "<div class='inovar-table-wrap'>"
+        "<table class='inovar-table'>"
+        "<thead><tr>"
+        "<th class='col-left'>TÉCNICO</th>"
+        "<th class='col-center'>CÓD. MATERIAL</th>"
+        "<th class='col-left'>DESCRIÇÃO</th>"
+        "<th class='col-center'>SALDO VOLANTE</th>"
+        "<th class='col-center'>PENDENTE</th>"
+        "<th class='col-center'>SALDO REAL</th>"
+        "<th class='col-center'>ALERTA</th>"
+        "</tr></thead>"
+        f"<tbody>{corpo}</tbody>"
+        "</table></div>"
+    )
+
+
 def _render_estado_vazio(nome_modulo: str, nome_praca: str):
     if not EH_ADMIN:
         st.info(
@@ -820,17 +939,6 @@ with aba_saldo:
             if alerta_sel != "Todos":
                 df_view = df_view[df_view["ALERTA"] == alerta_sel]
 
-            def _estilizar_saldo_real(row):
-                styles = [""] * len(row)
-                idx_sr = row.index.get_loc("SALDO REAL")
-                sr = row["SALDO REAL"]
-                cod = str(row["CÓD. MATERIAL"])
-                if sr < 0:
-                    styles[idx_sr] = "background-color: #FDF2F2; color: #9F1D22; font-weight: 700;"
-                elif cod in lims and sr >= lims[cod]:
-                    styles[idx_sr] = "background-color: #FEF3C7; color: #92400E; font-weight: 700;"
-                return styles
-
             st.markdown(
                 f"""
                 <div class="legend-row">
@@ -843,14 +951,7 @@ with aba_saldo:
                 unsafe_allow_html=True,
             )
 
-            st.dataframe(
-                df_view.style.set_properties(**{"text-align": "center"})
-                .apply(_estilizar_saldo_real, axis=1)
-                .format({"SALDO VOLANTE": "{:.0f}", "PENDENTE": "{:.0f}", "SALDO REAL": "{:.0f}"}),
-                use_container_width=True,
-                height=520,
-                hide_index=True,
-            )
+            st.markdown(_render_tabela_saldo_real_html(df_view, lims), unsafe_allow_html=True)
 
             if EH_ADMIN:
                 with st.expander(
