@@ -1,7 +1,9 @@
 import hmac
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+
+FUSO_BR = timezone(timedelta(hours=-3))
 
 import pandas as pd
 import streamlit as st
@@ -456,7 +458,7 @@ def salvar_arquivo_praca(cod: str, tipo: str, file_bytes: bytes, nome_arquivo: s
         except Exception:
             meta = {}
     meta[f"{tipo}_nome"] = nome_arquivo
-    meta[f"{tipo}_atualizado"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+    meta[f"{tipo}_atualizado"] = datetime.now(FUSO_BR).strftime("%d/%m/%Y %H:%M")
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
 
@@ -1074,7 +1076,7 @@ with aba_ajuste:
                 )
 
             with sub_padrao:
-                data_hoje = datetime.now().strftime("%d-%m-%Y")
+                data_hoje = datetime.now(FUSO_BR).strftime("%d-%m-%Y")
                 st.markdown(f"#### Lote Atual — {PRACAS[praca_ativa]} ({len(df_padrao)} linhas aprovadas)")
                 st.dataframe(df_padrao, use_container_width=True, height=280, hide_index=True)
                 st.download_button(
@@ -1152,7 +1154,7 @@ with aba_ajuste:
                             st.download_button(
                                 "Baixar Todas as Cidades (.ZIP)",
                                 data=engine.gerar_zip_cidades_bytes(df_final, col_cid),
-                                file_name=f"Ajustes_Cidades_{praca_ativa}_{datetime.now().strftime('%d-%m-%Y')}.zip",
+                                file_name=f"Ajustes_Cidades_{praca_ativa}_{datetime.now(FUSO_BR).strftime('%d-%m-%Y')}.zip",
                                 mime="application/zip",
                                 type="primary",
                                 use_container_width=True,
@@ -1170,7 +1172,7 @@ with aba_ajuste:
                             st.download_button(
                                 f"Baixar {cidade_dl}.xlsx",
                                 data=engine.gerar_excel_cidade_bytes(df_cid_sel),
-                                file_name=f"{cidade_dl.replace('/', '-')}_{datetime.now().strftime('%d-%m-%Y')}.xlsx",
+                                file_name=f"{cidade_dl.replace('/', '-')}_{datetime.now(FUSO_BR).strftime('%d-%m-%Y')}.xlsx",
                                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                 use_container_width=True,
                             )
