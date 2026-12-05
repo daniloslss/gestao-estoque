@@ -506,18 +506,6 @@ if "config" not in st.session_state:
 if "df_ztec" not in st.session_state:
     st.session_state["df_ztec"] = engine.carregar_ztec_local()
 
-if "consolidado_padrao" not in st.session_state:
-    st.session_state["consolidado_padrao"] = pd.DataFrame(
-        columns=[
-            "Contrato Cliente",
-            "OS",
-            "Data",
-            "Código do Material",
-            "Código Complementar",
-            "Quantidade Aplicada",
-        ]
-    )
-
 
 # =============================================================================
 # FUNÇÕES EM CACHE (evita reprocessar ao alternar entre SSA / FSA / ALH)
@@ -1086,55 +1074,70 @@ with aba_ajuste:
                 )
 
             with sub_padrao:
-                st.markdown(f"#### Lote Atual — {PRACAS[praca_ativa]} (Somente Aprovados / OK)")
-                st.dataframe(df_padrao, use_container_width=True, height=300, hide_index=True)
-
                 data_hoje = datetime.now().strftime("%d-%m-%Y")
-                if EH_ADMIN:
-                    b1, b2, b3 = st.columns(3)
-                    with b1:
-                        st.download_button(
-                            f"Baixar Planilha Padrão ({praca_ativa})",
-                            data=engine.gerar_excel_padrao_bytes(df_padrao),
-                            file_name=f"Planilha_Padrao_{praca_ativa}_{data_hoje}.xlsx",
-                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            type="primary",
-                            use_container_width=True,
-                        )
-                    with b2:
-                        if st.button("Somar ao Consolidado do Dia", use_container_width=True):
-                            st.session_state["consolidado_padrao"] = pd.concat(
-                                [st.session_state["consolidado_padrao"], df_padrao],
-                                ignore_index=True,
-                            )
-                            st.success(f"{len(df_padrao)} linhas de {praca_ativa} somadas ao consolidado!")
-                    with b3:
-                        if st.button("Limpar Consolidado do Dia", use_container_width=True):
-                            st.session_state["consolidado_padrao"] = st.session_state["consolidado_padrao"].iloc[0:0]
-                            st.info("Consolidado zerado.")
+                st.markdown(f"#### Lote Atual — {PRACAS[praca_ativa]} ({len(df_padrao)} linhas aprovadas)")
+                st.dataframe(df_padrao, use_container_width=True, height=280, hide_index=True)
+                st.download_button(
+                    f"Baixar Planilha Padrão ({praca_ativa})",
+                    data=engine.gerar_excel_padrao_bytes(df_padrao),
+                    file_name=f"Planilha_Padrao_{praca_ativa}_{data_hoje}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
 
-                    st.divider()
-                    df_cons = st.session_state["consolidado_padrao"]
-                    st.markdown(f"#### Consolidado Acumulado do Dia ({len(df_cons)} linhas)")
-                    if not df_cons.empty:
-                        st.dataframe(df_cons, use_container_width=True, height=260, hide_index=True)
-                        st.download_button(
-                            "Baixar Planilha Padrão Consolidada",
-                            data=engine.gerar_excel_padrao_bytes(df_cons),
-                            file_name=f"Planilha_Padrao_Consolidada_{data_hoje}.xlsx",
-                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            type="primary",
-                        )
-                    else:
-                        st.caption("Clique em **Somar ao Consolidado do Dia** acima para acumular SSA, FSA e ALH em um único arquivo.")
-                else:
+                st.divider()
+
+                # Consolidação automática de todas as cidades carregadas (SSA, FSA, ALH)
+                partes_cons = []
+                cidades_incluidas = []
+                for cod_p, arq_p in dados_pracas.items():
+                    if arq_p["analitico"] is not None and arq_p["volante"] is not None:
+                        if cod_p == praca_ativa:
+                            df_p = df_padrao
+                        else:
+                            res_p = _rodar_ajuste_cached(
+                                arq_p["analitico"],
+                                arq_p["volante"],
+                                mapa_ztec_json,
+                                config_json,
+                            )
+                            df_p = res_p["df_padrao"]
+                        if not df_p.empty:
+                            partes_cons.append(df_p)
+                        cidades_incluidas.append(cod_p)
+
+                df_cons = (
+                    pd.concat(partes_cons, ignore_index=True)
+                    if partes_cons
+                    else pd.DataFrame(
+                        columns=[
+                            "Contrato Cliente",
+                            "OS",
+                            "Data",
+                            "Código do Material",
+                            "Código Complementar",
+                            "Quantidade Aplicada",
+                        ]
+                    )
+                )
+
+                cidades_txt = " + ".join(cidades_incluidas) if cidades_incluidas else "Nenhuma"
+                st.markdown(
+                    f"#### Consolidado Automático — {cidades_txt} ({len(df_cons)} linhas)"
+                )
+                st.caption(
+                    "Junta automaticamente todas as cidades que estiverem com as duas planilhas carregadas."
+                )
+                if not df_cons.empty:
+                    st.dataframe(df_cons, use_container_width=True, height=300, hide_index=True)
                     st.download_button(
-                        f"Baixar Planilha Padrão ({praca_ativa})",
-                        data=engine.gerar_excel_padrao_bytes(df_padrao),
-                        file_name=f"Planilha_Padrao_{praca_ativa}_{data_hoje}.xlsx",
+                        f"Baixar Consolidado ({cidades_txt})",
+                        data=engine.gerar_excel_padrao_bytes(df_cons),
+                        file_name=f"Planilha_Padrao_Consolidada_{data_hoje}.xlsx",
                         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         type="primary",
                     )
+                else:
+                    st.info("Nenhum lançamento aprovado (OK) encontrado nas cidades carregadas.")
 
             with sub_resumo:
                 if not res_aj["resumo_cidades"].empty:
