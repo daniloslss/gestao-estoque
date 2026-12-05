@@ -71,6 +71,25 @@ CONFIG_PADRAO = {
         "RJ45",
     ],
     "familias_substituicao_livre": ["CONTROLE", "FONTE", "ISOLADOR"],
+    "limites_status3": {
+        "por_codigo": {
+            "22026223": {"SSA": 35, "ALH": 35, "FSA": 0},
+            "22026219": {"SSA": 18, "ALH": 18, "FSA": 0},
+            "22061736": {"SSA": 78, "ALH": 78, "FSA": 150},
+            "22026265": {"SSA": 48, "ALH": 48, "FSA": 48},
+            "22062558": {"SSA": 1, "ALH": 1, "FSA": 1},
+            "22056369": {"SSA": 16, "ALH": 16, "FSA": 16},
+            "22026189": {"SSA": 4, "ALH": 4, "FSA": 4},
+            "22057620": {"SSA": 2, "ALH": 2, "FSA": 2},
+            "22061811": {"SSA": 2, "ALH": 2, "FSA": 2},
+            "22066463": {"SSA": 1, "ALH": 1, "FSA": 1},
+            "22026809": {"SSA": 1, "ALH": 1, "FSA": 1},
+            "22026772": {"SSA": 1, "ALH": 1, "FSA": 1},
+            "22058239": {"SSA": 1, "ALH": 1, "FSA": 1},
+            "22058258": {"SSA": 2, "ALH": 2, "FSA": 2},
+        },
+        "alh_precon_limite": 1,
+    },
 }
 
 SINONIMOS = {
@@ -643,6 +662,66 @@ def gerar_df_padrao(df_aprovados: pd.DataFrame) -> pd.DataFrame:
     return df_padrao
 
 
+def _detectar_coluna_status(df: pd.DataFrame) -> str | None:
+    for col in df.columns:
+        if str(col).strip().lower() == "status":
+            return col
+    return None
+
+
+def _eh_status_3(valor) -> bool:
+    if pd.isna(valor):
+        return False
+    s = str(valor).strip()
+    if s.endswith(".0"):
+        s = s[:-2]
+    return s == "3" or bool(re.match(r"^3(?:\s*[-–]|$)", s))
+
+
+def _normalizar_sigla_cidade(valor_cidade) -> str:
+    c = str(valor_cidade or "").strip().upper()
+    if "SALVADOR" in c or c == "SSA":
+        return "SSA"
+    if "FEIRA" in c or c == "FSA":
+        return "FSA"
+    if "ALAGOINHAS" in c or c == "ALH":
+        return "ALH"
+    return ""
+
+
+def _obter_limite_status3(cod_lancado: str, desc_lancada: str, sigla_cidade: str, config: dict) -> float | None:
+    if not sigla_cidade:
+        return None
+    regras_s3 = config.get("limites_status3", CONFIG_PADRAO["limites_status3"])
+    por_codigo = regras_s3.get("por_codigo", {})
+
+    # Regra específica de Alagoinhas: no máximo 1 cabo precon quando Status == 3
+    if sigla_cidade == "ALH":
+        desc_up = str(desc_lancada or "").upper()
+        if re.search(r"PR[EÉ]\s*-?\s*CON", desc_up):
+            lim_precon = float(regras_s3.get("alh_precon_limite", 1))
+            return lim_precon if lim_precon > 0 else None
+
+    # Busca pelo código direto ou por equivalentes/substituições configuradas
+    cods_busca = [str(cod_lancado).strip()]
+    subs_cod = config.get("subs_cod", {})
+    if cods_busca[0] in subs_cod:
+        cods_busca.append(str(subs_cod[cods_busca[0]]).strip())
+    for grupo in config.get("grupos_equivalentes", []):
+        if cods_busca[0] in grupo:
+            for c_eq in grupo:
+                if c_eq not in cods_busca:
+                    cods_busca.append(str(c_eq).strip())
+
+    for cod in cods_busca:
+        if cod in por_codigo:
+            lim_val = por_codigo[cod].get(sigla_cidade)
+            if lim_val is not None and float(lim_val) > 0:
+                return float(lim_val)
+            return None
+    return None
+
+
 def executar_ajuste_saldos(
     bytes_analitico: bytes,
     bytes_volante: bytes,
@@ -694,14 +773,26 @@ def executar_ajuste_saldos(
     saldos, descricoes_tecnico = _construir_indices(df2)
     qtd_combinacoes = len(saldos)
 
+    col_status = _detectar_coluna_status(df1)
+
     new_rows = []
     for _, row in df1.iterrows():
         tecnico = row[col_tecnico]
         cod_lancado = row[COL_MATERIAL]
         desc_lancada = row[COL_DESCRICAO]
         qtd_pendente = float(row[COL_QUANTIDADE])
+        qtd_retida = 0.0
+
+        # Regra Status 3: reduz a quantidade para o limite da cidade antes de abater do saldo volante
+        if col_status is not None and _eh_status_3(row[col_status]):
+            sigla_cid = _normalizar_sigla_cidade(row[col_cidade]) if col_cidade in df1.columns else ""
+            lim_s3 = _obter_limite_status3(cod_lancado, desc_lancada, sigla_cid, config)
+            if lim_s3 is not None and qtd_pendente > lim_s3:
+                qtd_retida = qtd_pendente - lim_s3
+                qtd_pendente = lim_s3
 
         opcoes = _montar_opcoes(tecnico, cod_lancado, desc_lancada, saldos, descricoes_tecnico, config)
+        primeira_linha = True
 
         for cod_at, desc_at in opcoes:
             if qtd_pendente <= 0:
@@ -719,6 +810,8 @@ def executar_ajuste_saldos(
             r[COL_QUANTIDADE] = usar
             r["Status_Saldo"] = "OK"
             r["Ajustado"] = "Sim" if cod_at != cod_lancado else "Não"
+            r["Retido_Status3"] = qtd_retida if primeira_linha else 0.0
+            primeira_linha = False
             new_rows.append(r)
 
         if qtd_pendente > 0:
@@ -731,6 +824,8 @@ def executar_ajuste_saldos(
             r[COL_QUANTIDADE] = qtd_pendente
             r["Status_Saldo"] = "Sem Saldo"
             r["Ajustado"] = "Sim" if cod_fallback != cod_lancado else "Não"
+            r["Retido_Status3"] = qtd_retida if primeira_linha else 0.0
+            primeira_linha = False
             new_rows.append(r)
 
     df_final = pd.DataFrame(new_rows)
@@ -839,7 +934,7 @@ def _formatar_aba_padrao(ws, df_padrao, idx_data):
 
 def gerar_excel_cidade_bytes(df_cidade: pd.DataFrame) -> bytes:
     buf = io.BytesIO()
-    cols_drop = [c for c in ("Status_Saldo", "Ajustado") if c in df_cidade.columns]
+    cols_drop = [c for c in ("Status_Saldo", "Ajustado", "Retido_Status3") if c in df_cidade.columns]
     df_export = df_cidade.drop(columns=cols_drop)
     statuses = df_cidade["Status_Saldo"].tolist()
     df_padrao = gerar_df_padrao(df_cidade[df_cidade["Status_Saldo"] == "OK"].copy())
