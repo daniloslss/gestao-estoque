@@ -1063,8 +1063,23 @@ with aba_ajuste:
                     """,
                     unsafe_allow_html=True,
                 )
+                # Garante índice e nomes de colunas únicos antes do Styler.apply
+                df_aj_styled = df_aj_view.reset_index(drop=True).copy()
+                if df_aj_styled.columns.duplicated().any():
+                    novas_cols = []
+                    contagem = {}
+                    for col in df_aj_styled.columns:
+                        c_str = str(col)
+                        if c_str in contagem:
+                            contagem[c_str] += 1
+                            novas_cols.append(f"{c_str} ({contagem[c_str]})")
+                        else:
+                            contagem[c_str] = 1
+                            novas_cols.append(c_str)
+                    df_aj_styled.columns = novas_cols
+
                 st.dataframe(
-                    df_aj_view.style.apply(_estilizar_ajuste, axis=1),
+                    df_aj_styled.style.apply(_estilizar_ajuste, axis=1),
                     use_container_width=True,
                     height=480,
                     hide_index=True,
