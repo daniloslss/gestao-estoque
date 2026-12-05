@@ -685,7 +685,7 @@ with st.sidebar:
 
     st.divider()
 
-    st.markdown("**1. Praça Ativa**")
+    st.markdown("**1. Cidade Ativa**")
     praca_ativa = st.radio(
         "Selecione a praça para visualizar ou carregar:",
         options=list(PRACAS.keys()),
@@ -755,7 +755,7 @@ with st.sidebar:
                 st.rerun()
 
         st.divider()
-        st.markdown("**2. Base ZTEC (PROCV Automático)**")
+        st.markdown("**2. Base ZTEC**")
         qtd_ztec = len(st.session_state["df_ztec"])
         st.caption(f"Técnicos cadastrados: **{qtd_ztec}**")
         up_ztec = st.file_uploader(
